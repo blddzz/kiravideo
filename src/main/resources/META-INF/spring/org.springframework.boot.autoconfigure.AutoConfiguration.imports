@@ -1,0 +1,5 @@
+io.github.kiravideo.account.AccountFeatureDefaults
+io.github.kiravideo.ai.AiFeatureDefaults
+io.github.kiravideo.infra.database.PrimaryReadDefaults
+io.github.kiravideo.upload.UploadFeatureDefaults
+io.github.kiravideo.video.cache.VideoReadDefaults

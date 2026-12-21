@@ -1,0 +1,14 @@
+spring:
+  ai:
+    model:
+      chat: openai
+      embedding: openai
+    openai:
+      base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
+      api-key: ${SILICONFLOW_API_KEY}
+      chat:
+        options:
+          model: ${SILICONFLOW_CHAT_MODEL:Qwen/Qwen2.5-7B-Instruct}
+      embedding:
+        options:
+          model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-m3}

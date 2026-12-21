@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: kiravideo-worker
+  datasource:
+    hikari:
+      pool-name: worker-primary
+      maximum-pool-size: ${WORKER_DB_POOL_SIZE:6}
+      minimum-idle: 2
+      connection-timeout: 1000
+      validation-timeout: 500
+      data-source-properties:
+        connectTimeout: 1000
+        socketTimeout: 20000
+  jdbc:
+    template:
+      query-timeout: 5s
+  transaction:
+    default-timeout: 15s
+  main:
+    web-application-type: none
+    keep-alive: true
+
+mybatis-plus:
+  configuration:
+    default-statement-timeout: 5

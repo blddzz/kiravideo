@@ -1,0 +1,70 @@
+services:
+  api:
+    environment:
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+      MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS: "true"
+
+  worker:
+    environment:
+      MANAGEMENT_PROMETHEUS_METRICS_EXPORT_PUSHGATEWAY_ENABLED: "true"
+      MANAGEMENT_PROMETHEUS_METRICS_EXPORT_PUSHGATEWAY_ADDRESS: pushgateway:9091
+      MANAGEMENT_PROMETHEUS_METRICS_EXPORT_PUSHGATEWAY_JOB: kiravideo-worker
+      MANAGEMENT_PROMETHEUS_METRICS_EXPORT_PUSHGATEWAY_PUSH_RATE: 5s
+      MANAGEMENT_PROMETHEUS_METRICS_EXPORT_PUSHGATEWAY_SHUTDOWN_OPERATION: delete
+    depends_on:
+      pushgateway:
+        condition: service_started
+
+  rabbitmq:
+    volumes:
+      - ./observability/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.3
+
+  prometheus:
+    image: prom/prometheus:v3.11.2
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.4.3
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-kiravideo-local-grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+  k6:
+    image: grafana/k6:1.7.0
+    profiles: [load]
+    environment:
+      LOAD_BASE_URL: http://web
+      LOAD_VUS: ${LOAD_VUS:-5}
+      LOAD_DURATION: ${LOAD_DURATION:-30s}
+      LOAD_VIDEO_ID: ${LOAD_VIDEO_ID:-}
+      LOAD_MAX_P95_MS: ${LOAD_MAX_P95_MS:-1000}
+    volumes:
+      - ./load:/scripts:ro
+    command: ["run", "/scripts/catalog.js"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  prometheus-data:
+  grafana-data:

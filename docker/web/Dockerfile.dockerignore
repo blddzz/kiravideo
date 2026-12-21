@@ -1,0 +1,10 @@
+**
+!docker/
+!docker/web/
+!docker/web/default.conf
+!frontend/
+!frontend/**
+frontend/dist
+frontend/node_modules
+frontend/.env
+frontend/.env.*

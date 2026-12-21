@@ -1,0 +1,94 @@
+x-application-environment: &application-environment
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-kiravideo}
+  MYSQL_USER: ${MYSQL_USER:-kiravideo}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:-kiravideo-local}
+  API_DB_POOL_SIZE: ${API_DB_POOL_SIZE:-10}
+  API_DB_READ_CONCURRENCY: ${API_DB_READ_CONCURRENCY:-6}
+  API_DB_CRITICAL_CONCURRENCY: ${API_DB_CRITICAL_CONCURRENCY:-2}
+  VIDEO_CACHE_ENABLED: ${VIDEO_CACHE_ENABLED:-true}
+  VIDEO_BLOOM_ENABLED: ${VIDEO_BLOOM_ENABLED:-true}
+  WORKER_DB_POOL_SIZE: ${WORKER_DB_POOL_SIZE:-6}
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: ${RABBITMQ_USER:-kiravideo}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-kiravideo-local}
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:${MINIO_PORT:-9000}}
+  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-${MINIO_ROOT_USER:-kiravideo}}
+  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-kiravideo-local}}
+  MINIO_BUCKET: ${MINIO_BUCKET:-kiravideo-private}
+  QDRANT_URL: http://qdrant:6333
+  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY:-}
+  SILICONFLOW_BASE_URL: ${SILICONFLOW_BASE_URL:-https://api.siliconflow.cn/v1}
+  SILICONFLOW_TRANSCRIPTION_MODEL: ${SILICONFLOW_TRANSCRIPTION_MODEL:-XingChenAGI/XingChenASR-V3.2-Ultra}
+  SILICONFLOW_CHAT_MODEL: ${SILICONFLOW_CHAT_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+  SILICONFLOW_EMBEDDING_MODEL: ${SILICONFLOW_EMBEDDING_MODEL:-BAAI/bge-m3}
+
+x-application-dependencies: &application-dependencies
+  mysql:
+    condition: service_healthy
+  rabbitmq:
+    condition: service_healthy
+  minio:
+    condition: service_started
+  qdrant:
+    condition: service_started
+
+services:
+  api:
+    image: kiravideo/api:0.1.0
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+      target: api
+    environment:
+      <<: *application-environment
+      SERVER_ADDRESS: 0.0.0.0
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-kiravideo-local-redis}
+      KIRAVIDEO_AI_QUESTION_RATE_CAPACITY: ${KIRAVIDEO_AI_QUESTION_RATE_CAPACITY:-100}
+      KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS: ${KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS:-200}
+      UPLOAD_PROGRESS_ENABLED: "true"
+      QUESTION_RATE_LIMIT_ENABLED: ${QUESTION_RATE_LIMIT_ENABLED:-true}
+      KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT: ${KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT:-20}
+      REDIS_SESSION_ENABLED: "true"
+      SPRING_PROFILES_ACTIVE: ${KIRAVIDEO_API_PROFILES:-api}
+    depends_on:
+      <<: *application-dependencies
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  worker:
+    image: kiravideo/worker:0.1.0
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+      target: worker
+    environment:
+      <<: *application-environment
+      SPRING_PROFILES_ACTIVE: ${KIRAVIDEO_WORKER_PROFILES:-worker}
+    depends_on: *application-dependencies
+
+  web:
+    image: kiravideo/web:0.1.0
+    build:
+      context: .
+      dockerfile: docker/web/Dockerfile
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8088}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

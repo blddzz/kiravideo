@@ -1,0 +1,114 @@
+{
+  "id": null,
+  "uid": "kiravideo-local",
+  "title": "KiraVideo 本地演示",
+  "schemaVersion": 41,
+  "version": 1,
+  "tags": ["kiravideo"],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "title": "API 请求速率",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "kiravideo-prometheus"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (method, uri) (rate(http_server_requests_seconds_count{job=\"kiravideo-api\",uri=~\"/api/.*\"}[1m]))",
+          "legendFormat": "{{method}} {{uri}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "API P95 响应耗时",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "kiravideo-prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, method, uri) (rate(http_server_requests_seconds_bucket{job=\"kiravideo-api\",uri=~\"/api/.*\",uri!~\".*/events\"}[1m])))",
+          "legendFormat": "{{method}} {{uri}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "RabbitMQ 工作队列积压",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "kiravideo-prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_queue_messages_ready{job=\"kiravideo-rabbitmq\",queue=~\"kiravideo[.]tasks[.](transcode|ai)\"}",
+          "legendFormat": "{{queue}} 待消费"
+        },
+        {
+          "refId": "B",
+          "expr": "rabbitmq_queue_messages_unacked{job=\"kiravideo-rabbitmq\",queue=~\"kiravideo[.]tasks[.](transcode|ai)\"}",
+          "legendFormat": "{{queue}} 待确认"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Worker 平均任务执行耗时",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "kiravideo-prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type, outcome) (kiravideo_tasks_execution_seconds_sum{job=\"kiravideo-worker\"}) / sum by (type, outcome) (kiravideo_tasks_execution_seconds_count{job=\"kiravideo-worker\"})",
+          "legendFormat": "{{type}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Worker 投递尝试总数",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "kiravideo-prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (kiravideo_tasks_delivery_total{job=\"kiravideo-worker\"})",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Prometheus 采集状态",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "kiravideo-prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [{"type": "value", "options": {"0": {"text": "Down"}, "1": {"text": "Up"}}}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"kiravideo-.*\"}",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    }
+  ]
+}

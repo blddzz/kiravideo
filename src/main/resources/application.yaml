@@ -1,0 +1,112 @@
+spring:
+  application:
+    name: kiravideo
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
+  profiles:
+    default: api
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:26379}
+      password: ${REDIS_PASSWORD:kiravideo-local-redis}
+      connect-timeout: 500ms
+      timeout: 500ms
+      repositories:
+        enabled: false
+  datasource:
+    url: jdbc:mysql://127.0.0.1:${MYSQL_PORT:23306}/${MYSQL_DATABASE:kiravideo}
+    username: ${MYSQL_USER:kiravideo}
+    password: ${MYSQL_PASSWORD:kiravideo-local}
+    hikari:
+      pool-name: api-primary
+      maximum-pool-size: ${API_DB_POOL_SIZE:10}
+      minimum-idle: 2
+      connection-timeout: 1000
+      validation-timeout: 500
+      data-source-properties:
+        connectTimeout: 1000
+        socketTimeout: 10000
+  jdbc:
+    template:
+      query-timeout: 2s
+  transaction:
+    default-timeout: 5s
+  rabbitmq:
+    host: 127.0.0.1
+    port: ${RABBITMQ_PORT:25672}
+    username: ${RABBITMQ_USER:kiravideo}
+    password: ${RABBITMQ_PASSWORD:kiravideo-local}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  task:
+    scheduling:
+      pool:
+        size: 4
+  ai:
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+
+server:
+  address: 127.0.0.1
+  port: 8080
+  servlet:
+    session:
+      cookie:
+        same-site: lax
+
+management:
+  health:
+    redis:
+      enabled: ${kiravideo.features.redis-session:false}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+
+mybatis-plus:
+  configuration:
+    default-statement-timeout: 2
+
+kiravideo:
+  features:
+    video-cache: ${VIDEO_CACHE_ENABLED:false}
+    upload-progress: ${UPLOAD_PROGRESS_ENABLED:false}
+    redis-session: ${REDIS_SESSION_ENABLED:false}
+    question-rate-limit: ${QUESTION_RATE_LIMIT_ENABLED:false}
+    read-replica: ${READ_REPLICA_ENABLED:false}
+    session-revocations: ${kiravideo.features.redis-session:false}
+    video-bloom: ${kiravideo.video-bloom.enabled:${VIDEO_BLOOM_ENABLED:false}}
+    upload-recovery: ${kiravideo.upload.recovery-enabled:true}
+    task-messaging: ${kiravideo.tasks.messaging-enabled:true}
+    media-cleanup: ${kiravideo.media.cleanup-enabled:true}
+    ai-cleanup: ${kiravideo.ai.cleanup-enabled:true}
+  database:
+    read-concurrency: ${API_DB_READ_CONCURRENCY:6}
+    critical-concurrency: ${API_DB_CRITICAL_CONCURRENCY:2}
+  storage:
+    endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:${MINIO_PORT:9000}}
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://127.0.0.1:${MINIO_PORT:9000}}
+    access-key: ${MINIO_ACCESS_KEY:${MINIO_ROOT_USER:kiravideo}}
+    secret-key: ${MINIO_SECRET_KEY:${MINIO_ROOT_PASSWORD:kiravideo-local}}
+    bucket: ${MINIO_BUCKET:kiravideo-private}
+  ai:
+    question-rate:
+      capacity: ${KIRAVIDEO_AI_QUESTION_RATE_CAPACITY:100}
+      refill-ms: ${KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS:200}
+    hourly-question-limit: ${KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT:20}
+    transcription-base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
+    transcription-api-key: ${SILICONFLOW_API_KEY:}
+    transcription-model: ${SILICONFLOW_TRANSCRIPTION_MODEL:XingChenAGI/XingChenASR-V3.2-Ultra}
+    qdrant-url: ${QDRANT_URL:http://127.0.0.1:${QDRANT_HTTP_PORT:6333}}
+    qdrant-api-key: ${QDRANT_API_KEY:}

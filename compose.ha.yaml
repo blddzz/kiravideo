@@ -1,0 +1,309 @@
+name: kiravideo-ha
+
+x-redis-node: &redis-node
+  image: redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+  user: redis
+  command: ["sh", "/opt/redis-node.sh"]
+  restart: unless-stopped
+  mem_limit: 256m
+  healthcheck:
+    test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+x-sentinel: &sentinel
+  image: redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+  user: redis
+  command: ["sh", "/opt/redis-sentinel.sh"]
+  restart: unless-stopped
+  mem_limit: 64m
+  healthcheck:
+    test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli -p 26379 ping | grep -qx PONG']
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+x-cache-environment: &cache-environment
+  REDIS_PASSWORD: ${HA_REDIS_CACHE_PASSWORD:?Set HA_REDIS_CACHE_PASSWORD}
+  EVICTION_POLICY: allkeys-lru
+x-session-environment: &session-environment
+  REDIS_PASSWORD: ${HA_REDIS_SESSION_PASSWORD:?Set HA_REDIS_SESSION_PASSWORD}
+  EVICTION_POLICY: noeviction
+x-cache-sentinel-environment: &cache-sentinel-environment
+  REDIS_PASSWORD: ${HA_REDIS_CACHE_PASSWORD:?Set HA_REDIS_CACHE_PASSWORD}
+  MASTER_NAME: kiravideo-cache
+  INITIAL_PRIMARY: cache-1
+x-session-sentinel-environment: &session-sentinel-environment
+  REDIS_PASSWORD: ${HA_REDIS_SESSION_PASSWORD:?Set HA_REDIS_SESSION_PASSWORD}
+  MASTER_NAME: kiravideo-session
+  INITIAL_PRIMARY: session-1
+
+x-rabbit: &rabbit
+  image: rabbitmq:4.3.7-management
+  restart: unless-stopped
+  mem_limit: 768m
+  healthcheck:
+    test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+    interval: 5s
+    timeout: 5s
+    retries: 30
+    start_period: 20s
+x-rabbit-environment: &rabbit-environment
+  RABBITMQ_DEFAULT_USER: kiravideo
+  RABBITMQ_DEFAULT_PASS: ${HA_RABBITMQ_PASSWORD:?Set HA_RABBITMQ_PASSWORD}
+  RABBITMQ_ERLANG_COOKIE: ${HA_RABBITMQ_COOKIE:?Set HA_RABBITMQ_COOKIE}
+
+x-application-environment: &application-environment
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql-primary:3306/kiravideo_ha
+  API_DB_POOL_SIZE: ${API_DB_POOL_SIZE:-10}
+  API_DB_READ_CONCURRENCY: ${API_DB_READ_CONCURRENCY:-6}
+  API_DB_CRITICAL_CONCURRENCY: ${API_DB_CRITICAL_CONCURRENCY:-2}
+  VIDEO_CACHE_ENABLED: ${VIDEO_CACHE_ENABLED:-true}
+  VIDEO_BLOOM_ENABLED: ${VIDEO_BLOOM_ENABLED:-true}
+  WORKER_DB_POOL_SIZE: ${WORKER_DB_POOL_SIZE:-6}
+  MYSQL_USER: kiravideo
+  MYSQL_PASSWORD: ${HA_MYSQL_PASSWORD:?Set HA_MYSQL_PASSWORD}
+  SPRING_RABBITMQ_ADDRESSES: rabbit-1:5672,rabbit-2:5672,rabbit-3:5672
+  RABBITMQ_USER: kiravideo
+  RABBITMQ_PASSWORD: ${HA_RABBITMQ_PASSWORD:?Set HA_RABBITMQ_PASSWORD}
+  KIRAVIDEO_MESSAGING_QUEUE_TYPE: quorum
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:${HA_MINIO_PORT:-29100}
+  MINIO_ACCESS_KEY: kiravideo
+  MINIO_SECRET_KEY: ${HA_MINIO_PASSWORD:-local-ha-minio-change-me}
+  MINIO_BUCKET: kiravideo
+  QDRANT_URL: http://qdrant:6333
+  SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY:-}
+  SILICONFLOW_CHAT_MODEL: ${SILICONFLOW_CHAT_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+
+x-api: &api
+  image: kiravideo/api:0.1.0
+  build: {context: ., dockerfile: docker/app/Dockerfile, target: api}
+  restart: unless-stopped
+  mem_limit: 1g
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health"]
+    interval: 5s
+    timeout: 3s
+    retries: 30
+    start_period: 25s
+  depends_on:
+    mysql-primary: {condition: service_healthy}
+    replica-bootstrap: {condition: service_completed_successfully}
+    rabbit-1: {condition: service_healthy}
+    rabbit-2: {condition: service_healthy}
+    rabbit-3: {condition: service_healthy}
+    cache-sentinel-1: {condition: service_healthy}
+    cache-sentinel-2: {condition: service_healthy}
+    cache-sentinel-3: {condition: service_healthy}
+    session-sentinel-1: {condition: service_healthy}
+    session-sentinel-2: {condition: service_healthy}
+    session-sentinel-3: {condition: service_healthy}
+    minio: {condition: service_started}
+    qdrant: {condition: service_started}
+x-api-environment: &api-environment
+  <<: *application-environment
+  SERVER_ADDRESS: 0.0.0.0
+  SERVER_SERVLET_SESSION_COOKIE_NAME: KIRAVIDEO_HA_SESSION
+  SPRING_PROFILES_ACTIVE: api,redis-ha${HA_AI_PROFILE_SUFFIX:-}
+  UPLOAD_PROGRESS_ENABLED: "true"
+  QUESTION_RATE_LIMIT_ENABLED: ${QUESTION_RATE_LIMIT_ENABLED:-true}
+  KIRAVIDEO_AI_QUESTION_RATE_CAPACITY: ${KIRAVIDEO_AI_QUESTION_RATE_CAPACITY:-100}
+  KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS: ${KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS:-200}
+  KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT: ${KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT:-20}
+  REDIS_SESSION_ENABLED: "true"
+  READ_REPLICA_ENABLED: "true"
+  REDIS_CACHE_PASSWORD: ${HA_REDIS_CACHE_PASSWORD:?Set HA_REDIS_CACHE_PASSWORD}
+  REDIS_SESSION_PASSWORD: ${HA_REDIS_SESSION_PASSWORD:?Set HA_REDIS_SESSION_PASSWORD}
+  MYSQL_REPLICA_URL: jdbc:mysql://mysql-replica:3306/kiravideo_ha
+  MYSQL_REPLICA_USER: kiravideo_read
+  MYSQL_REPLICA_PASSWORD: ${HA_REPLICA_PASSWORD:?Set HA_REPLICA_PASSWORD}
+
+services:
+  mysql-primary:
+    image: mysql:8.4.13
+    command: ["--server-id=1", "--log-bin=mysql-bin", "--binlog-format=ROW", "--gtid-mode=ON", "--enforce-gtid-consistency=ON"]
+    mem_limit: 1g
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: kiravideo_ha
+      MYSQL_USER: kiravideo
+      MYSQL_PASSWORD: ${HA_MYSQL_PASSWORD:?Set HA_MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${HA_MYSQL_ROOT_PASSWORD:?Set HA_MYSQL_ROOT_PASSWORD}
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_REPLICATION_PASSWORD: ${HA_REPLICATION_PASSWORD:?Set HA_REPLICATION_PASSWORD}
+    volumes: ["mysql-primary:/var/lib/mysql", "./docker/ha/mysql-primary-init.sh:/docker-entrypoint-initdb.d/10-replication.sh:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -e "SELECT 1"']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 25s
+  mysql-replica:
+    image: mysql:8.4.13
+    command: ["--server-id=2", "--log-bin=mysql-bin", "--relay-log=relay-bin", "--log-replica-updates=ON", "--gtid-mode=ON", "--enforce-gtid-consistency=ON", "--read-only=ON", "--replicate-do-db=kiravideo_ha"]
+    mem_limit: 1g
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${HA_MYSQL_ROOT_PASSWORD:?Set HA_MYSQL_ROOT_PASSWORD}
+      MYSQL_ROOT_HOST: "%"
+    volumes: ["mysql-replica:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -e "SELECT 1"']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 25s
+  replica-bootstrap:
+    image: mysql:8.4.13
+    entrypoint: ["sh", "/opt/bootstrap.sh"]
+    environment:
+      MYSQL_DATABASE: kiravideo_ha
+      MYSQL_ROOT_PASSWORD: ${HA_MYSQL_ROOT_PASSWORD:?Set HA_MYSQL_ROOT_PASSWORD}
+      MYSQL_REPLICATION_PASSWORD: ${HA_REPLICATION_PASSWORD:?Set HA_REPLICATION_PASSWORD}
+      MYSQL_REPLICA_PASSWORD: ${HA_REPLICA_PASSWORD:?Set HA_REPLICA_PASSWORD}
+    volumes: ["./docker/ha/mysql-replica-bootstrap.sh:/opt/bootstrap.sh:ro"]
+    depends_on:
+      mysql-primary: {condition: service_healthy}
+      mysql-replica: {condition: service_healthy}
+
+  rabbit-1:
+    <<: *rabbit
+    hostname: rabbit-1
+    environment: {<<: *rabbit-environment, RABBITMQ_NODENAME: "rabbit@rabbit-1"}
+    ports: ["127.0.0.1:${HA_RABBITMQ_MANAGEMENT_PORT:-15693}:15672"]
+    volumes: ["rabbit-1:/var/lib/rabbitmq", "./docker/ha/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro"]
+  rabbit-2:
+    <<: *rabbit
+    hostname: rabbit-2
+    environment: {<<: *rabbit-environment, RABBITMQ_NODENAME: "rabbit@rabbit-2"}
+    volumes: ["rabbit-2:/var/lib/rabbitmq", "./docker/ha/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro"]
+    # Let peers come online during classic peer discovery. API/Worker still wait for all three healthy brokers.
+    depends_on: {rabbit-1: {condition: service_started}}
+  rabbit-3:
+    <<: *rabbit
+    hostname: rabbit-3
+    environment: {<<: *rabbit-environment, RABBITMQ_NODENAME: "rabbit@rabbit-3"}
+    volumes: ["rabbit-3:/var/lib/rabbitmq", "./docker/ha/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro"]
+    depends_on: {rabbit-1: {condition: service_started}}
+
+  cache-1:
+    <<: *redis-node
+    environment: {<<: *cache-environment, NODE_NAME: cache-1}
+    volumes: ["cache-1:/data", "./docker/ha/redis-node.sh:/opt/redis-node.sh:ro"]
+  cache-2:
+    <<: *redis-node
+    environment: {<<: *cache-environment, NODE_NAME: cache-2, INITIAL_PRIMARY: cache-1}
+    volumes: ["cache-2:/data", "./docker/ha/redis-node.sh:/opt/redis-node.sh:ro"]
+    depends_on: {cache-1: {condition: service_healthy}}
+  cache-3:
+    <<: *redis-node
+    environment: {<<: *cache-environment, NODE_NAME: cache-3, INITIAL_PRIMARY: cache-1}
+    volumes: ["cache-3:/data", "./docker/ha/redis-node.sh:/opt/redis-node.sh:ro"]
+    depends_on: {cache-1: {condition: service_healthy}}
+  cache-sentinel-1:
+    <<: *sentinel
+    environment: {<<: *cache-sentinel-environment, NODE_NAME: cache-sentinel-1}
+    volumes: ["cache-sentinel-1:/data", "./docker/ha/redis-sentinel.sh:/opt/redis-sentinel.sh:ro"]
+    depends_on: {cache-1: {condition: service_healthy}, cache-2: {condition: service_healthy}, cache-3: {condition: service_healthy}}
+  cache-sentinel-2:
+    <<: *sentinel
+    environment: {<<: *cache-sentinel-environment, NODE_NAME: cache-sentinel-2}
+    volumes: ["cache-sentinel-2:/data", "./docker/ha/redis-sentinel.sh:/opt/redis-sentinel.sh:ro"]
+    depends_on: {cache-1: {condition: service_healthy}, cache-2: {condition: service_healthy}, cache-3: {condition: service_healthy}}
+  cache-sentinel-3:
+    <<: *sentinel
+    environment: {<<: *cache-sentinel-environment, NODE_NAME: cache-sentinel-3}
+    volumes: ["cache-sentinel-3:/data", "./docker/ha/redis-sentinel.sh:/opt/redis-sentinel.sh:ro"]
+    depends_on: {cache-1: {condition: service_healthy}, cache-2: {condition: service_healthy}, cache-3: {condition: service_healthy}}
+
+  session-1:
+    <<: *redis-node
+    environment: {<<: *session-environment, NODE_NAME: session-1}
+    volumes: ["session-1:/data", "./docker/ha/redis-node.sh:/opt/redis-node.sh:ro"]
+  session-2:
+    <<: *redis-node
+    environment: {<<: *session-environment, NODE_NAME: session-2, INITIAL_PRIMARY: session-1}
+    volumes: ["session-2:/data", "./docker/ha/redis-node.sh:/opt/redis-node.sh:ro"]
+    depends_on: {session-1: {condition: service_healthy}}
+  session-3:
+    <<: *redis-node
+    environment: {<<: *session-environment, NODE_NAME: session-3, INITIAL_PRIMARY: session-1}
+    volumes: ["session-3:/data", "./docker/ha/redis-node.sh:/opt/redis-node.sh:ro"]
+    depends_on: {session-1: {condition: service_healthy}}
+  session-sentinel-1:
+    <<: *sentinel
+    environment: {<<: *session-sentinel-environment, NODE_NAME: session-sentinel-1}
+    volumes: ["session-sentinel-1:/data", "./docker/ha/redis-sentinel.sh:/opt/redis-sentinel.sh:ro"]
+    depends_on: {session-1: {condition: service_healthy}, session-2: {condition: service_healthy}, session-3: {condition: service_healthy}}
+  session-sentinel-2:
+    <<: *sentinel
+    environment: {<<: *session-sentinel-environment, NODE_NAME: session-sentinel-2}
+    volumes: ["session-sentinel-2:/data", "./docker/ha/redis-sentinel.sh:/opt/redis-sentinel.sh:ro"]
+    depends_on: {session-1: {condition: service_healthy}, session-2: {condition: service_healthy}, session-3: {condition: service_healthy}}
+  session-sentinel-3:
+    <<: *sentinel
+    environment: {<<: *session-sentinel-environment, NODE_NAME: session-sentinel-3}
+    volumes: ["session-sentinel-3:/data", "./docker/ha/redis-sentinel.sh:/opt/redis-sentinel.sh:ro"]
+    depends_on: {session-1: {condition: service_healthy}, session-2: {condition: service_healthy}, session-3: {condition: service_healthy}}
+
+  minio:
+    image: kiravideo/minio:RELEASE.2025-10-15T17-29-55Z
+    build: ./docker/minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment: {MINIO_ROOT_USER: kiravideo, MINIO_ROOT_PASSWORD: "${HA_MINIO_PASSWORD:-local-ha-minio-change-me}"}
+    volumes: ["minio:/data"]
+    ports: ["127.0.0.1:${HA_MINIO_PORT:-29100}:9000"]
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    volumes: ["qdrant:/qdrant/storage"]
+  api-a:
+    <<: *api
+    environment: *api-environment
+  api-b:
+    <<: *api
+    environment: *api-environment
+  worker:
+    image: kiravideo/worker:0.1.0
+    build: {context: ., dockerfile: docker/app/Dockerfile, target: worker}
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      <<: *application-environment
+      SPRING_PROFILES_ACTIVE: worker${HA_AI_PROFILE_SUFFIX:-}
+    depends_on:
+      mysql-primary: {condition: service_healthy}
+      replica-bootstrap: {condition: service_completed_successfully}
+      rabbit-1: {condition: service_healthy}
+      rabbit-2: {condition: service_healthy}
+      rabbit-3: {condition: service_healthy}
+      minio: {condition: service_started}
+      qdrant: {condition: service_started}
+  web:
+    image: kiravideo/web:0.1.0
+    build: {context: ., dockerfile: docker/web/Dockerfile}
+    ports: ["127.0.0.1:${HA_WEB_PORT:-8089}:80"]
+    volumes: ["./docker/ha/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: {api-a: {condition: service_healthy}, api-b: {condition: service_healthy}}
+
+volumes:
+  mysql-primary:
+  mysql-replica:
+  rabbit-1:
+  rabbit-2:
+  rabbit-3:
+  cache-1:
+  cache-2:
+  cache-3:
+  cache-sentinel-1:
+  cache-sentinel-2:
+  cache-sentinel-3:
+  session-1:
+  session-2:
+  session-3:
+  session-sentinel-1:
+  session-sentinel-2:
+  session-sentinel-3:
+  minio:
+  qdrant:

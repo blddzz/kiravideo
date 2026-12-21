@@ -1,0 +1,7 @@
+spring:
+  config:
+    import: classpath:application-upload-progress.yaml
+
+kiravideo:
+  features:
+    redis-session: true

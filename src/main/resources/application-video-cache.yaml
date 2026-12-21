@@ -1,0 +1,9 @@
+spring:
+  config:
+    import: classpath:application-upload-progress.yaml
+
+kiravideo:
+  features:
+    video-cache: true
+  video-bloom:
+    enabled: ${VIDEO_BLOOM_ENABLED:true}

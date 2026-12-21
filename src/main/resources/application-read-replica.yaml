@@ -1,0 +1,3 @@
+kiravideo:
+  features:
+    read-replica: true

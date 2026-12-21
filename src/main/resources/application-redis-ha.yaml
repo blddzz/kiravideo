@@ -1,0 +1,6 @@
+kiravideo:
+  redis-ha:
+    cache-nodes: ${REDIS_CACHE_SENTINELS:cache-sentinel-1:26379,cache-sentinel-2:26379,cache-sentinel-3:26379}
+    cache-password: ${REDIS_CACHE_PASSWORD:}
+    session-nodes: ${REDIS_SESSION_SENTINELS:session-sentinel-1:26379,session-sentinel-2:26379,session-sentinel-3:26379}
+    session-password: ${REDIS_SESSION_PASSWORD:}

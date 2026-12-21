@@ -1,0 +1,11 @@
+/target/
+/test-videos/
+/.idea/
+*.iml
+/.env
+/.env.*
+
+.scratch/
+.local/
+.mypy_cache/
+*.log

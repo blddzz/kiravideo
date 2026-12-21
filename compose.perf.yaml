@@ -1,0 +1,93 @@
+name: kiravideo-perf
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    cpus: 2
+    mem_limit: 1g
+    command: ["--innodb-buffer-pool-size=256M", "--performance-schema=ON"]
+    environment:
+      MYSQL_DATABASE: kiravideo_perf
+      MYSQL_USER: perf
+      MYSQL_PASSWORD: perf-local-only
+      MYSQL_ROOT_PASSWORD: perf-local-root
+    volumes:
+      - perf-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u "$$MYSQL_USER" -e "SELECT 1"']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  redis:
+    image: redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    cpus: 1
+    mem_limit: 256m
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "perf-local-redis"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=perf-local-redis redis-cli ping | grep -qx PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    image: kiravideo/api:0.1.0
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+      target: api
+    cpus: 2
+    mem_limit: 1g
+    volumes:
+      - ${PERF_JAR:-./target/kiravideo-0.1.0-SNAPSHOT.jar}:/opt/kiravideo/app.jar:ro
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx512m -XX:ActiveProcessorCount=2"
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_PROFILES_ACTIVE: api
+      VIDEO_CACHE_ENABLED: "true"
+      VIDEO_BLOOM_ENABLED: ${VIDEO_BLOOM_ENABLED:-true}
+      UPLOAD_PROGRESS_ENABLED: "true"
+      QUESTION_RATE_LIMIT_ENABLED: ${QUESTION_RATE_LIMIT_ENABLED:-true}
+      KIRAVIDEO_AI_QUESTION_RATE_CAPACITY: ${KIRAVIDEO_AI_QUESTION_RATE_CAPACITY:-100}
+      KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS: ${KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS:-200}
+      KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT: ${KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT:-20}
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/kiravideo_perf
+      MYSQL_USER: perf
+      MYSQL_PASSWORD: perf-local-only
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${PERF_DB_POOL:-10}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: perf-local-redis
+      KIRAVIDEO_TASKS_MESSAGING_ENABLED: "false"
+      KIRAVIDEO_UPLOAD_RECOVERY_ENABLED: "false"
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+      MANAGEMENT_HEALTH_RABBIT_ENABLED: "false"
+      MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS: "true"
+    ports:
+      - "127.0.0.1:${PERF_API_PORT:-48080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  k6:
+    image: grafana/k6:1.7.0
+    profiles: [load]
+    cpus: 4
+    mem_limit: 1g
+    environment:
+      LOAD_BASE_URL: http://api:8080
+      LOAD_PREALLOCATED_VUS: ${PERF_PREALLOCATED_VUS:-100}
+    volumes:
+      - ./load:/scripts:ro
+      - ./target/perf/results:/results
+    command: ["run", "--quiet", "/scripts/capacity.js"]
+
+volumes:
+  perf-mysql:
