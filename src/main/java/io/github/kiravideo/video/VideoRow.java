@@ -46,6 +46,10 @@ public final class VideoRow {
         return status;
     }
 
+    boolean published() {
+        return "PUBLISHED".equals(status);
+    }
+
     public LocalDateTime deletedAt() {
         return deletedAt;
     }

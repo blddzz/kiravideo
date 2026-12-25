@@ -72,7 +72,7 @@ java -jar target/kiravideo-0.1.0-SNAPSHOT.jar --spring.profiles.active=worker
 
 一键开发和 Compose 演示默认启用 Redis 分片进度、令牌桶、共享会话及公开视频缓存。启用目录缓存的部署需在 API 和 Worker 都打开 `kiravideo.features.video-cache`。旧 `video-cache,redis-session` 等 Profile 仍可作为兼容入口。可以设置 `VIDEO_BLOOM_ENABLED=false` 关闭布隆门禁和创建屏障。
 
-可选 HA 使用独立的 [Compose 配置](compose.ha.yaml)。当前模块、功能开关、缓存刷新、Bloom 升级与恢复协议见 [架构与运行验证](docs/architecture.md)。
+可选 HA 使用独立的 [Compose 配置](compose.ha.yaml)。
 
 在线问答 `POST /api/videos/{id}/questions` 先过 Redis 全局令牌桶，再由 MySQL 按账号扣减小时额度。所有视频、账号和 API 实例共用一个桶。全局拦截返回 429「问答服务繁忙，请稍后重试」，不扣个人额度，也不调用模型。
 
@@ -83,7 +83,7 @@ java -jar target/kiravideo-0.1.0-SNAPSHOT.jar --spring.profiles.active=worker
 | `KIRAVIDEO_AI_QUESTION_RATE_REFILL_MS` | `200` | 每补充一个令牌需要的毫秒数 |
 | `KIRAVIDEO_AI_HOURLY_QUESTION_LIMIT` | `20` | 每账号每个整点小时内的提问上限，亦可设置 `kiravideo.ai.hourly-question-limit` |
 
-满桶时全局可突发放行 100 次，之后每秒补 5 个令牌（每分钟 300 个），空桶闲置 20 秒即可补满。这是入口限流配置，实际并发处理能力和云模型配额仍待验证。所有 API 应连接同一缓存 Redis 逻辑库并使用相同参数。关闭开关或限流 Redis 不可用时，已通过认证并到达问答服务的请求仍受 MySQL 个人小时额度约束，全局速率不再有保证。详见[执行顺序和验证方法](docs/architecture.md#在线问答限流)。
+满桶时全局可突发放行 100 次，之后每秒补 5 个令牌（每分钟 300 个），空桶闲置 20 秒即可补满。这是入口限流配置，实际并发处理能力和云模型配额仍待验证。所有 API 应连接同一缓存 Redis 逻辑库并使用相同参数。关闭开关或限流 Redis 不可用时，已通过认证并到达问答服务的请求仍受 MySQL 个人小时额度约束，全局速率不再有保证。
 
 从曾启用 Redis 小时配额的旧版本升级时，在小时边界前停止旧 API，下一小时开始后再启动新版本，避免旧 Redis 中的当小时用量被重新发放。旧 `DEV_REDIS_QUOTA` 开关可以移除。
 
@@ -153,11 +153,8 @@ node --env-file=.env load/siliconflow-smoke.mjs target/acceptance-speech.mp3
 
 - `./mvnw verify` 使用 JUnit 和 Testcontainers 验证账号权限、任务投递及执行恢复、分片上传恢复。设置 `KIRAVIDEO_MINIO_TEST=true` 可额外连接本地 MinIO 实测签名、分片合并及私有读取。
 - API、Worker 和本地中间件运行时，执行 `node load/first-release-smoke.mjs <大于分片大小的 MP4 路径>`，可验证续传、并发完成、播放列表、SSE 权限和下架后旧签名的有效期。第二个参数指定入口地址，第三个参数可指定要验证的清晰度，例如 `1080,720,360`。
-- 2026-11-08 使用当时的模型配置实测了硅基流动的三个候选接口。隔离的 API 和 Worker 处理合成中文技术视频后生成 3 段字幕及 3 个章节，字幕范围为 1.88–17.56 秒，Qdrant 实际向量维度为 1024。技术术语和换一种说法均返回对应的原始字幕引用，无关问题返回证据不足。该次验证早于本次对话模型切换。
 
-API 恢复验收使用独立测试库和桶。测试代理在真实 MinIO 完成合并后扣住成功响应，此时数据库中的会话处于 `MERGING`，视频尚未登记原片，任务表为空。强制结束并重启 API 后，同一会话恢复为 `COMPLETED`。再次提交完成请求，数据库中仍只有一条转码和一条转写任务。日常可用 `./mvnw -Dtest=UploadRecoveryIntegrationTest test` 复现合并响应丢失的回归场景。
-
-原生 HLS 已在 Windows Edge 的无头测试中实测。测试页面通过 Playwright 隐藏 MSE 接口以走原生分支，播放器直接读取真实签名分片，完成拖动，并在播放会话刷新后继续播放。测试缩短了返回给页面的会话有效期以触发刷新。Safari 设备可用同一份演示视频做实机复验。
+上传恢复的回归测试可用 `./mvnw -Dtest=UploadRecoveryIntegrationTest test` 单独运行。
 
 可用 FFmpeg 生成一个无音轨的双分片样例。这个样例也覆盖无语音时仍能播放的场景。
 

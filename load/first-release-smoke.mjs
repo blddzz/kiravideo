@@ -149,8 +149,9 @@ try {
     const events = live.body.getReader()
     assert.equal((await events.read()).done, false)
     await owner.request('POST', video + '/unpublish', 200)
-    await guest.request('GET', playback.playlistUrl, 404)
-    await guest.request('GET', video + '/hls/low.m3u8', 404)
+    // A previously published playlist can remain visible for the rest of the 5s snapshot window.
+    const snapshotDeadline = performance.now() + 5_000
+    await guest.request('GET', video + '/events', 404)
     for (const url of signatures) {
       const segment = await fetch(url, { signal: AbortSignal.timeout(10_000) })
       assert.equal(segment.status, 200)
@@ -159,6 +160,10 @@ try {
     while (!(await events.read()).done) {
       // The existing guest subscription must close after it loses access.
     }
+    const remaining = snapshotDeadline - performance.now()
+    if (remaining > 0) await delay(Math.ceil(remaining))
+    await guest.request('GET', playback.playlistUrl, 404)
+    await guest.request('GET', video + '/hls/low.m3u8', 404)
   } finally {
     clearTimeout(deadline)
     subscription.abort()

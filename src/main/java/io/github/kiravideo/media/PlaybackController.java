@@ -2,7 +2,7 @@ package io.github.kiravideo.media;
 
 import io.github.kiravideo.account.AccountIdentity;
 import io.github.kiravideo.infra.storage.ObjectStorage;
-import io.github.kiravideo.video.VideoAccess;
+import io.github.kiravideo.video.VideoQueryService;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Profile;
@@ -33,11 +33,11 @@ class PlaybackController {
     private static final MediaType HLS = MediaType.parseMediaType("application/vnd.apple.mpegurl");
     private static final int MAX_PLAYLIST_BYTES = 256 * 1024;
 
-    private final VideoAccess videos;
+    private final VideoQueryService videos;
     private final ObjectStorage storage;
     private final MediaSettings settings;
 
-    PlaybackController(VideoAccess videos, ObjectStorage storage, MediaSettings settings) {
+    PlaybackController(VideoQueryService videos, ObjectStorage storage, MediaSettings settings) {
         this.videos = videos;
         this.storage = storage;
         this.settings = settings;
@@ -93,7 +93,7 @@ class PlaybackController {
     }
 
     private String requireHls(long videoId, Principal principal) {
-        var video = videos.requireVisible(videoId, AccountIdentity.userId(principal));
+        var video = videos.readable(videoId, AccountIdentity.userId(principal));
         if (video.hlsPrefix() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "视频尚未完成转码");
         }

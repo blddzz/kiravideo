@@ -4,7 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
 import io.github.kiravideo.infra.cache.RedisReadCircuit;
-import io.github.kiravideo.video.VideoView;
+import io.github.kiravideo.video.PublicVideoSnapshot;
 import io.micrometer.core.instrument.MeterRegistry;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Profile;
 
 import java.time.Duration;
 
-/** Bounded L1. Keys/signatures are validated using the primary, never used as authorization evidence. */
+/** Bounded L1. Public snapshots never grant access to content. */
 @Configuration(proxyBeanMethods = false)
 @Profile("!worker")
 @ConditionalOnProperty(prefix = "kiravideo.features", name = "video-cache", havingValue = "true")
@@ -30,15 +30,15 @@ class VideoLocalCache {
                     .maximumWeight(8 * 1024 * 1024)
                     .expireAfterWrite(Duration.ofSeconds(2))
                     .weigher(
-                            (Long key, Detail value) ->
-                                    256
-                                            + 2
-                                                    * (value.view().title().length()
-                                                            + (value.view().description() == null
-                                                                    ? 0
-                                                                    : value.view()
-                                                                            .description()
-                                                                            .length())))
+                            (Long key, Detail value) -> {
+                                var snapshot = value.snapshot();
+                                var view = snapshot.view();
+                                return 320
+                                        + 2
+                                                * (view.title().length()
+                                                        + length(view.description())
+                                                        + length(snapshot.hlsPrefix()));
+                            })
                     .build();
     private final MeterRegistry meters;
     private final Cache<Long, Boolean> missing =
@@ -69,28 +69,30 @@ class VideoLocalCache {
         bodies.put(key, body);
     }
 
-    VideoView detail(long id, String signature) {
+    Detail detail(long id, long now) {
         var cached = details.getIfPresent(id);
-        boolean hit = cached != null && signature.equals(cached.signature());
+        boolean hit = cached != null && cached.fresh(now);
         meters.counter("kiravideo.video.l1", "kind", "detail", "outcome", hit ? "hit" : "miss")
                 .increment();
-        return hit ? cached.view() : null;
+        return hit ? cached : null;
     }
 
-    void detail(long id, String signature, VideoView view) {
-        details.put(id, new Detail(signature, view));
+    void detail(Detail value) {
+        long id = value.snapshot().view().id();
+        missing.invalidate(id);
+        details.put(id, value);
+    }
+
+    private static int length(String value) {
+        return value == null ? 0 : value.length();
     }
 
     boolean missing(long id) {
         return missing.getIfPresent(id) != null;
     }
 
-    void missing(long id, boolean value) {
-        if (value) {
-            missing.put(id, true);
-        } else {
-            missing.invalidate(id);
-        }
+    void rememberMissing(long id) {
+        missing.put(id, true);
     }
 
     void evict(long id) {
@@ -98,5 +100,15 @@ class VideoLocalCache {
         missing.invalidate(id);
     }
 
-    private record Detail(String signature, VideoView view) {}
+    sealed interface DetailRead {}
+
+    record Uncached(PublicVideoDetails.Lookup result) implements DetailRead {}
+
+    record Detail(PublicVideoSnapshot snapshot, long expiresAtMillis) implements DetailRead {
+        static final long WINDOW_MILLIS = 5000;
+
+        boolean fresh(long now) {
+            return expiresAtMillis > now && expiresAtMillis <= now + WINDOW_MILLIS;
+        }
+    }
 }

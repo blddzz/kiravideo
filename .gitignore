@@ -4,8 +4,8 @@
 *.iml
 /.env
 /.env.*
-
 .scratch/
 .local/
 .mypy_cache/
 *.log
+/load/results/

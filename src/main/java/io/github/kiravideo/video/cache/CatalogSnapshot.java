@@ -2,7 +2,6 @@ package io.github.kiravideo.video.cache;
 
 import io.github.kiravideo.video.CatalogPage;
 import io.github.kiravideo.video.VideoReadQueries.Revision;
-import io.github.kiravideo.video.VideoView;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -44,20 +43,6 @@ public record CatalogSnapshot(List<Entry> entries, boolean more) {
                                                 row.questionsReady()))
                         .toList(),
                 page.nextCursor() != null);
-    }
-
-    public static String videoFingerprint(Revision revision) {
-        return videoFingerprint(
-                revision.id(), revision.updatedAt(), revision.aiReady(), revision.questionsReady());
-    }
-
-    public static String videoFingerprint(VideoView view) {
-        return videoFingerprint(view.id(), view.updatedAt(), view.aiReady(), view.questionsReady());
-    }
-
-    private static String videoFingerprint(
-            long id, LocalDateTime updatedAt, boolean aiReady, boolean questionsReady) {
-        return hash(id + "/" + updatedAt + "/" + aiReady + "/" + questionsReady);
     }
 
     String fingerprint() {

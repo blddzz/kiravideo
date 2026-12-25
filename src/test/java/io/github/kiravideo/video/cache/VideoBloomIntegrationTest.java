@@ -125,9 +125,9 @@ class VideoBloomIntegrationTest {
                         .isInstanceOfSatisfying(
                                 ResponseStatusException.class,
                                 error -> assertThat(error.getStatusCode().value()).isEqualTo(404));
-                assertThat(client.getBucket("kiravideo:video:public:" + absent).isExists())
+                assertThat(client.getBucket("kiravideo:video:public:v3:" + absent).isExists())
                         .isFalse();
-                // Positive Bloom membership never bypasses primary visibility validation.
+                // A cold detail still needs the primary after positive Bloom admission.
                 assertThatThrownBy(() -> queries.detail(first.id(), null))
                         .isInstanceOfSatisfying(
                                 ResponseStatusException.class,
@@ -148,12 +148,9 @@ class VideoBloomIntegrationTest {
                             admissionCount(
                                     app.getBean(io.micrometer.core.instrument.MeterRegistry.class)))
                     .isEqualTo(admissionCount + 1);
-            assertThat(client.getBucket("kiravideo:video:public:" + fresh.id()).isExists())
+            assertThat(client.getBucket("kiravideo:video:public:v3:" + fresh.id()).isExists())
                     .isFalse();
-            assertThat(
-                            client.getBucket("kiravideo:video:public:" + fresh.id() + ":missing")
-                                    .isExists())
-                    .isFalse();
+            assertThat(app.getBean(VideoLocalCache.class).missing(fresh.id())).isFalse();
             assertThatThrownBy(() -> queries.detail(fresh.id(), null))
                     .isInstanceOfSatisfying(
                             ResponseStatusException.class,

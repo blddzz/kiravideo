@@ -27,32 +27,46 @@ class VideoCovers {
     private static final int HEIGHT = 360;
     private static final int MAX_BYTES = 2 * 1024 * 1024;
 
-    private final VideoAccess videos;
+    private final VideoQueryService queries;
+    private final VideoReadQueries readQueries;
     private final VideoCustomCoverMapper covers;
     private final ObjectStorage storage;
     private final PrimaryReads reads;
 
     VideoCovers(
-            VideoAccess videos,
+            VideoQueryService queries,
+            VideoReadQueries readQueries,
             VideoCustomCoverMapper covers,
             ObjectStorage storage,
             PrimaryReads reads) {
-        this.videos = videos;
+        this.queries = queries;
+        this.readQueries = readQueries;
         this.covers = covers;
         this.storage = storage;
         this.reads = reads;
     }
 
     byte[] read(long id, Long viewerId) {
-        VideoRow video = videos.requireVisible(id, viewerId);
+        var video = queries.readable(id, viewerId);
+        if (video.cached()) {
+            if (video.hasCustomCover()) {
+                return reads.read("cover", () -> readQueries.publishedCustomCover(id))
+                        .orElseThrow(VideoAccess::notFound);
+            }
+            return readGeneratedCover(video.generatedCoverReady(), video.hlsPrefix());
+        }
         var custom = reads.read("cover", () -> covers.selectById(id));
         if (custom != null) {
             return custom.jpeg;
         }
-        if (!video.generatedCoverReady() || video.hlsPrefix() == null) {
+        return readGeneratedCover(video.generatedCoverReady(), video.hlsPrefix());
+    }
+
+    private byte[] readGeneratedCover(boolean generatedCoverReady, String hlsPrefix) {
+        if (!generatedCoverReady || hlsPrefix == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "封面尚未生成");
         }
-        try (var input = storage.open(video.hlsPrefix() + "cover.jpg")) {
+        try (var input = storage.open(hlsPrefix + "cover.jpg")) {
             byte[] jpeg = input.readNBytes(MAX_BYTES + 1);
             if (jpeg.length == 0 || jpeg.length > MAX_BYTES) {
                 throw new IOException("Invalid generated cover size");

@@ -4,9 +4,9 @@ import io.github.kiravideo.infra.database.PrimaryReads;
 import io.github.kiravideo.task.ProcessingTasks;
 import io.github.kiravideo.task.TaskExecutionStatus;
 import io.github.kiravideo.task.TaskType;
+import io.github.kiravideo.video.ReadableVideo;
 import io.github.kiravideo.video.VideoAccess;
-import io.github.kiravideo.video.VideoAiReadiness;
-import io.github.kiravideo.video.VideoRow;
+import io.github.kiravideo.video.VideoQueryService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,9 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -26,7 +24,7 @@ import java.util.stream.Collectors;
 
 @Service
 @Profile("!worker")
-class VideoAiService implements VideoAiReadiness {
+class VideoAiService {
 
     private static final Logger log = LoggerFactory.getLogger(VideoAiService.class);
     private static final int QUESTION_CONTEXT_CHARS = 20_000;
@@ -35,6 +33,7 @@ class VideoAiService implements VideoAiReadiness {
             new Answer("当前视频中的字幕证据不足，无法回答这个问题。", List.of(), true);
 
     private final VideoAccess videos;
+    private final VideoQueryService publicVideos;
     private final AiRepository repository;
     private final SubtitleRepository subtitles;
     private final SubtitleModels models;
@@ -46,6 +45,7 @@ class VideoAiService implements VideoAiReadiness {
 
     VideoAiService(
             VideoAccess videos,
+            VideoQueryService publicVideos,
             AiRepository repository,
             SubtitleRepository subtitles,
             SubtitleModels models,
@@ -55,6 +55,7 @@ class VideoAiService implements VideoAiReadiness {
             PrimaryReads reads,
             ProcessingTasks tasks) {
         this.videos = videos;
+        this.publicVideos = publicVideos;
         this.repository = repository;
         this.subtitles = subtitles;
         this.models = models;
@@ -65,38 +66,8 @@ class VideoAiService implements VideoAiReadiness {
         this.tasks = tasks;
     }
 
-    @Override
-    public Status get(long trackId) {
-        return getAll(List.of(trackId)).getOrDefault(trackId, new Status(false, false));
-    }
-
-    @Override
-    public Map<Long, Status> getAll(Collection<Long> trackIds) {
-        if (trackIds.isEmpty()) {
-            return Map.of();
-        }
-        return repository.trackReadiness(trackIds).stream()
-                .collect(
-                        Collectors.toMap(
-                                AiRepository.TrackReadiness::id,
-                                track ->
-                                        new Status(
-                                                track.hasSummary(),
-                                                questionsReady(track.version()))));
-    }
-
-    @Override
-    public boolean questionsAvailable() {
-        return models.chatAvailable() && models.embeddingAvailable();
-    }
-
-    @Override
-    public boolean summaryAvailable() {
-        return models.chatAvailable();
-    }
-
     Subtitles subtitles(long videoId, Long viewerId) {
-        var video = videos.requireVisible(videoId, viewerId);
+        var video = publicVideos.readable(videoId, viewerId);
         Long trackId = video.currentSubtitleTrackId();
         return trackId == null
                 ? new Subtitles(subtitleReadiness(video), List.of())
@@ -104,7 +75,7 @@ class VideoAiService implements VideoAiReadiness {
     }
 
     Summary summary(long videoId, Long viewerId) {
-        var video = videos.requireVisible(videoId, viewerId);
+        var video = publicVideos.readable(videoId, viewerId);
         Long trackId = video.currentSubtitleTrackId();
         if (trackId == null) {
             return new Summary(
@@ -113,19 +84,17 @@ class VideoAiService implements VideoAiReadiness {
                     List.of(),
                     false);
         }
-        var summary = subtitles.summary(trackId);
-        boolean questionsReady = questionsReady(subtitles.indexVersion(trackId));
+        var snapshot = video.snapshotReadiness();
+        var summary = snapshot == null || snapshot.aiReady() ? subtitles.summary(trackId) : null;
+        boolean questionsReady =
+                snapshot == null
+                        ? questionsReady(subtitles.indexVersion(trackId))
+                        : snapshot.questionsReady() && questionsAvailable();
         if (summary != null) {
             return new Summary(
                     Readiness.READY, summary.summary(), summary.chapters(), questionsReady);
         }
-        var status =
-                !models.chatAvailable()
-                        ? Readiness.UNAVAILABLE
-                        : readinessFromTask(
-                                tasks.currentStates(videoId, null, trackId, "ai-metadata")
-                                        .get(TaskType.SUMMARIZE));
-        return new Summary(status, null, List.of(), questionsReady);
+        return new Summary(pendingSummaryStatus(videoId, trackId), null, List.of(), questionsReady);
     }
 
     Answer question(long videoId, long userId, String question) {
@@ -203,7 +172,7 @@ class VideoAiService implements VideoAiReadiness {
         return result;
     }
 
-    private Readiness subtitleReadiness(VideoRow video) {
+    private Readiness subtitleReadiness(ReadableVideo video) {
         if (video.sourceUploadId() == null || "NO_SPEECH".equals(video.subtitleState())) {
             return Readiness.UNAVAILABLE;
         }
@@ -216,8 +185,20 @@ class VideoAiService implements VideoAiReadiness {
         return status != null && status.isTerminal() ? Readiness.FAILED : Readiness.PENDING;
     }
 
+    private Readiness pendingSummaryStatus(long videoId, long trackId) {
+        return !models.chatAvailable()
+                ? Readiness.UNAVAILABLE
+                : readinessFromTask(
+                        tasks.currentStates(videoId, null, trackId, "ai-metadata")
+                                .get(TaskType.SUMMARIZE));
+    }
+
     private boolean questionsReady(String version) {
-        return version != null && models.chatAvailable() && models.embeddingAvailable();
+        return version != null && questionsAvailable();
+    }
+
+    private boolean questionsAvailable() {
+        return models.chatAvailable() && models.embeddingAvailable();
     }
 
     enum Readiness {

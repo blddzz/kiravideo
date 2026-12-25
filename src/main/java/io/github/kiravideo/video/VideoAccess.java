@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class VideoAccess {
+    private static final String NOT_FOUND = "视频不存在或无权访问";
 
     private final VideoMapper videos;
     private final VideoLocks locks;
@@ -31,8 +32,7 @@ public class VideoAccess {
 
     VideoRow requireVisibleAfterAdmission(long videoId, Long viewerId) {
         var video = activeSnapshotAfterAdmission(videoId);
-        if ("PUBLISHED".equals(video.status())
-                || viewerId != null && video.authorId() == viewerId) {
+        if (video.published() || viewerId != null && video.authorId() == viewerId) {
             return video;
         }
         throw notFound();
@@ -48,16 +48,17 @@ public class VideoAccess {
         bloom.requirePossible(videoId);
     }
 
+    void rememberMissing(long videoId) {
+        bloom.rememberMissing(videoId);
+    }
+
     private VideoRow activeSnapshotAfterAdmission(long videoId) {
         var video = reads.read("visibility", () -> videos.selectById(videoId));
         if (video == null || video.deletedAt() != null) {
             rememberMissing(videoId);
+            throw notFound();
         }
-        return requireActive(video);
-    }
-
-    public void rememberMissing(long videoId) {
-        bloom.rememberMissing(videoId);
+        return video;
     }
 
     public VideoRow requireOwned(long videoId, long userId) {
@@ -74,13 +75,6 @@ public class VideoAccess {
         return locks.lockActive(videoId);
     }
 
-    private static VideoRow requireActive(VideoRow video) {
-        if (video == null || video.deletedAt() != null) {
-            throw notFound();
-        }
-        return video;
-    }
-
     private static VideoRow checkOwner(VideoRow video, long userId) {
         if (video.authorId() != userId) {
             throw notFound();
@@ -89,6 +83,6 @@ public class VideoAccess {
     }
 
     public static ResponseStatusException notFound() {
-        return new ResponseStatusException(HttpStatus.NOT_FOUND, "视频不存在或无权访问");
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, NOT_FOUND);
     }
 }

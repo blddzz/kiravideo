@@ -6,10 +6,10 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 
 /** Read model SQL shared by the primary and the explicitly selected catalog replica. */
 @Repository
@@ -34,46 +34,38 @@ public class VideoReadQueries {
             """
                     + READINESS;
     private static final String CATALOG_REVISION = "SELECT v.id, v.updated_at, " + READINESS;
-    private static final String DETAIL_HINT =
+    private static final String PUBLIC_SNAPSHOT =
             """
-            SELECT v.id, v.updated_at, v.status, draft.owned,
-                   CASE WHEN draft.owned THEN v.author_id END AS author_id,
-                   CASE WHEN draft.owned THEN v.title END AS title,
-                   CASE WHEN draft.owned THEN v.description END AS description,
-                   draft.owned AND v.source_upload_id IS NOT NULL AS source_ready,
-                   draft.owned AND v.hls_prefix IS NOT NULL AS hls_ready,
-                   draft.owned AND v.subtitle_state = 'READY' AS subtitle_ready,
-                   CASE WHEN draft.owned THEN v.subtitle_state END AS subtitle_state,
-                   CASE WHEN draft.owned THEN v.created_at END AS created_at,
-            """
-                    + READINESS
-                    + """
+            SELECT v.id, v.author_id, v.title, v.description, v.status,
+                   v.source_upload_id,
+                   v.hls_prefix,
+                   v.generated_cover_ready,
+                   v.current_subtitle_track_id,
+                   v.subtitle_state,
+                   v.created_at, v.updated_at,
+                   c.video_id IS NOT NULL AS has_custom_cover,
+                   v.source_upload_id IS NOT NULL AS source_ready,
+                   v.hls_prefix IS NOT NULL AS hls_ready,
+                   v.subtitle_state = 'READY' AS subtitle_ready,
+                   %s
             FROM videos v
-            JOIN LATERAL (SELECT v.status <> 'PUBLISHED' AND v.author_id <=> :viewer AS owned) draft ON TRUE
+            %s
+            LEFT JOIN video_custom_covers c ON c.video_id = v.id
+            WHERE v.id = :id AND v.deleted_at IS NULL
             """
-                    + AI_METADATA
-                    + "WHERE v.id = :id AND v.deleted_at IS NULL";
+                    .formatted(READINESS, AI_METADATA);
+    private static final String PUBLISHED_CUSTOM_COVER =
+            """
+            SELECT c.jpeg
+            FROM video_custom_covers c
+            JOIN videos v ON v.id = c.video_id
+            WHERE c.video_id = :id AND v.status = 'PUBLISHED' AND v.deleted_at IS NULL
+            """;
 
     private final JdbcClient jdbc;
 
     public VideoReadQueries(JdbcClient jdbc) {
         this.jdbc = jdbc;
-    }
-
-    public DetailHint detailHint(long id, Long viewer, boolean ai, boolean questions) {
-        return jdbc.sql(DETAIL_HINT)
-                .param("id", id)
-                .param("viewer", viewer, Types.BIGINT)
-                .param("ai", ai)
-                .param("questions", questions)
-                .query(
-                        (row, index) ->
-                                new DetailHint(
-                                        "PUBLISHED".equals(row.getString("status")),
-                                        row.getBoolean("owned") ? view(row) : null,
-                                        revision(row)))
-                .optional()
-                .orElse(null);
     }
 
     public CatalogPage catalog(CatalogQuery query, boolean ai, boolean questions) {
@@ -84,6 +76,42 @@ public class VideoReadQueries {
     public List<Revision> catalogHints(
             CatalogQuery query, List<Long> ids, boolean ai, boolean questions) {
         return catalog(CATALOG_REVISION, query, ids, ai, questions, (row, index) -> revision(row));
+    }
+
+    public Optional<SnapshotLookup> publicSnapshot(long id, boolean ai, boolean questions) {
+        return jdbc.sql(PUBLIC_SNAPSHOT)
+                .param("id", id)
+                .param("ai", ai)
+                .param("questions", questions)
+                .query((row, index) -> snapshotLookup(row))
+                .optional();
+    }
+
+    public Optional<byte[]> publishedCustomCover(long id) {
+        return jdbc.sql(PUBLISHED_CUSTOM_COVER)
+                .param("id", id)
+                .query((row, index) -> row.getBytes("jpeg"))
+                .optional();
+    }
+
+    private static SnapshotLookup snapshotLookup(ResultSet row) throws SQLException {
+        if (!"PUBLISHED".equals(row.getString("status"))) {
+            return new SnapshotLookup.DraftRow(row.getLong("author_id"));
+        }
+        return new SnapshotLookup.PublishedRow(
+                new PublicVideoSnapshot(
+                        view(row),
+                        row.getString("hls_prefix"),
+                        row.getObject("source_upload_id", Long.class),
+                        row.getObject("current_subtitle_track_id", Long.class),
+                        row.getBoolean("generated_cover_ready"),
+                        row.getBoolean("has_custom_cover")));
+    }
+
+    public sealed interface SnapshotLookup {
+        record PublishedRow(PublicVideoSnapshot snapshot) implements SnapshotLookup {}
+
+        record DraftRow(long authorId) implements SnapshotLookup {}
     }
 
     private <T> List<T> catalog(
@@ -152,8 +180,6 @@ public class VideoReadQueries {
                 row.getBoolean("ai_ready"),
                 row.getBoolean("questions_ready"));
     }
-
-    public record DetailHint(boolean published, VideoView draft, Revision revision) {}
 
     public record Revision(
             long id, LocalDateTime updatedAt, boolean aiReady, boolean questionsReady) {}

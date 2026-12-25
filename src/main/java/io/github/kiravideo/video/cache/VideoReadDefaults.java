@@ -49,7 +49,7 @@ public class VideoReadDefaults {
     @Profile("!worker")
     @ConditionalOnMissingBean(PublicVideoDetails.class)
     PublicVideoDetails uncachedVideoDetails() {
-        return (id, viewer, load) -> load.apply(viewer);
+        return (id, guest, load) -> PublicVideoDetails.Status.BYPASS;
     }
 
     @Bean
